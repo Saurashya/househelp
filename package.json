@@ -1,0 +1,13 @@
+{
+  "name": "househelp-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "frontend": "npm run dev --workspace=client",
+    "backend": "npm run start:dev --workspace=server"
+  }
+}
