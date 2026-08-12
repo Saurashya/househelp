@@ -1,0 +1,12 @@
+.superpowers/
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+!.env.example
+storage/
+logs/

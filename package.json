@@ -1,13 +1,23 @@
 {
-  "name": "househelp-monorepo",
+  "name": "househelp",
   "version": "1.0.0",
   "private": true,
-  "workspaces": [
-    "client",
-    "server"
-  ],
+  "packageManager": "pnpm@9.15.3",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "frontend": "npm run dev --workspace=client",
-    "backend": "npm run start:dev --workspace=server"
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:migrate": "pnpm --filter @househelp/db exec prisma migrate dev",
+    "db:generate": "pnpm --filter @househelp/db exec prisma generate",
+    "db:drift": "pnpm --filter @househelp/db run drift"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.3"
   }
 }
