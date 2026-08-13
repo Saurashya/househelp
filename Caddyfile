@@ -1,0 +1,9 @@
+# Production. Automatic HTTPS; both hosts share the parent domain so the
+# access_token cookie (domain=.yourdomain.com) works across them (§15).
+app.yourdomain.com {
+	reverse_proxy web:3000
+}
+
+api.yourdomain.com {
+	reverse_proxy api:3001
+}

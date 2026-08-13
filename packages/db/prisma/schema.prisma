@@ -1,0 +1,533 @@
+// Phase 1 schema. TRD v1.0 §6 SQL DDL is the source of truth for anything this
+// DSL cannot express (PostGIS columns, the no_worker_overlap exclusion constraint,
+// the append-only credit_ledger trigger, GiST/partial indexes) — those live only in
+// prisma/migrations. See §6.1 and packages/db/README.md.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+  binaryTargets   = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis, btree_gist, pgcrypto]
+}
+
+// ─── identity ────────────────────────────────────────────────
+
+model User {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneE164   String   @unique @map("phone_e164")
+  role        String
+  displayName String   @map("display_name")
+  status      String   @default("PENDING_VERIFICATION")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  refreshTokens   RefreshToken[]
+  customerProfile CustomerProfile?
+  ownedBusinesses ProviderBusiness[]
+  jobs            Job[]              @relation("CustomerJobs")
+  chatMessages    ChatMessage[]
+  storedFiles     StoredFile[]
+  fileAccessLogs  FileAccessLog[]
+  creditLedger    CreditLedger[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  familyId  String    @map("family_id") @db.Uuid // reuse detection: replay revokes the family
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+/// OTP codes are hashed with pgcrypto; the plaintext never lands in a row (§14.5).
+model OtpCode {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneE164 String    @map("phone_e164")
+  codeHash  String    @map("code_hash")
+  attempts  Int       @default(0)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([phoneE164, createdAt(sort: Desc)])
+  @@map("otp_codes")
+}
+
+model CustomerProfile {
+  userId           String    @id @map("user_id") @db.Uuid
+  idDocId          String?   @map("id_doc_id") @db.Uuid
+  verifiedAt       DateTime? @map("verified_at") @db.Timestamptz(6)
+  bookingPrivilege String    @default("FULL") @map("booking_privilege") // FULL | QUOTE_ONLY | SUSPENDED
+
+  user  User        @relation(fields: [userId], references: [id])
+  idDoc StoredFile? @relation(fields: [idDocId], references: [id])
+
+  @@map("customer_profiles")
+}
+
+model ProviderBusiness {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  legalName             String    @map("legal_name")
+  pan                   String    @unique
+  ownerUserId           String    @map("owner_user_id") @db.Uuid
+  /// PostGIS. Excluded from the generated client — all reads/writes via $queryRaw (§6.1).
+  basePoint             Unsupported("geography(Point, 4326)") @map("base_point")
+  serviceRadiusM        Int       @default(8000) @map("service_radius_m")
+  status                String    @default("PENDING") // PENDING|ACTIVE|WARNED|EXPRESS_SUSPENDED|SUSPENDED
+  expressSuspendedUntil DateTime? @map("express_suspended_until") @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner              User                  @relation(fields: [ownerUserId], references: [id])
+  workers            Worker[]
+  businessServices   BusinessService[]
+  creditAccount      CreditAccount?
+  creditLedger       CreditLedger[]
+  assignmentAttempts AssignmentAttempt[]
+  bids               Bid[]
+  jobs               Job[]
+  blocklistEntries   Blocklist[]
+  qualityScore       ProviderQualityScore?
+  topupRequests      TopupRequest[]
+
+  @@map("provider_businesses")
+}
+
+model Worker {
+  id           String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId   String  @map("business_id") @db.Uuid
+  firstName    String  @map("first_name")
+  /// NEVER store or display a full surname (PRD §10.4).
+  lastInitial  String  @map("last_initial") @db.Char(1)
+  gender       String? // F | M | OTHER
+  photoFileId  String? @map("photo_file_id") @db.Uuid
+  /// AES-256-GCM ciphertext (§14.2). Never logged, never serialised.
+  idNumberEnc  Bytes?  @map("id_number_enc")
+  active       Boolean @default(true)
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+  photo    StoredFile?      @relation(fields: [photoFileId], references: [id])
+  jobs     Job[]
+
+  @@index([businessId, active])
+  @@map("workers")
+}
+
+// ─── catalogue & pricing ─────────────────────────────────────
+
+model Service {
+  id             String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  category       String // CLEANING | REPAIR | FITNESS ...
+  name           String
+  /// Integer paisa. NEVER float for money (§6 money rule).
+  basePricePaisa BigInt  @map("base_price_paisa")
+  durationMin    Int     @map("duration_min")
+  lane           String  @default("BOTH") // EXPRESS | QUOTE | BOTH
+  active         Boolean @default(true)
+
+  priceRules       PriceRule[]
+  businessServices BusinessService[]
+  jobs             Job[]
+
+  @@index([category, active])
+  @@map("services")
+}
+
+model BusinessService {
+  businessId String @map("business_id") @db.Uuid
+  serviceId  String @map("service_id") @db.Uuid
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+  service  Service          @relation(fields: [serviceId], references: [id])
+
+  @@id([businessId, serviceId])
+  @@map("business_services")
+}
+
+model PriceRule {
+  id         String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  serviceId  String? @map("service_id") @db.Uuid // null = applies to all
+  label      String // shown to the customer: "Festival demand +50%"
+  multiplier Decimal @db.Decimal(4, 2) // capped 1.00–1.50 by a check constraint
+  /// tstzrange — no Prisma scalar. Read/written via $queryRaw (§6.1).
+  activeRange Unsupported("tstzrange") @map("active_range")
+  dowMask    Int     @default(127) @map("dow_mask") // bitmask Mon..Sun
+  hourStart  Int     @default(0) @map("hour_start")
+  hourEnd    Int     @default(24) @map("hour_end")
+  priority   Int     @default(0)
+
+  service Service? @relation(fields: [serviceId], references: [id])
+
+  @@map("price_rules")
+}
+
+// ─── jobs ────────────────────────────────────────────────────
+
+model Job {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  lane                 String // EXPRESS | QUOTE
+  status               String
+  customerId           String    @map("customer_id") @db.Uuid
+  serviceId            String?   @map("service_id") @db.Uuid
+  category             String
+  /// PostGIS. Excluded from the generated client (§6.1).
+  addressPoint         Unsupported("geography(Point, 4326)") @map("address_point")
+  landmark             String
+  ward                 String
+  requiresFemaleWorker Boolean   @default(false) @map("requires_female_worker")
+  scheduledStart       DateTime  @map("scheduled_start") @db.Timestamptz(6)
+  scheduledEnd         DateTime  @map("scheduled_end") @db.Timestamptz(6)
+  /// {base, multiplier, ruleLabel, total} frozen at booking. Never recomputed (§11).
+  priceSnapshot        Json      @map("price_snapshot")
+  agreedPricePaisa     BigInt?   @map("agreed_price_paisa")
+  assignedBusinessId   String?   @map("assigned_business_id") @db.Uuid
+  assignedWorkerId     String?   @map("assigned_worker_id") @db.Uuid
+  creditCost           Int?      @map("credit_cost")
+  biddingClosesAt      DateTime? @map("bidding_closes_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer           User                @relation("CustomerJobs", fields: [customerId], references: [id])
+  service            Service?            @relation(fields: [serviceId], references: [id])
+  assignedBusiness   ProviderBusiness?   @relation(fields: [assignedBusinessId], references: [id])
+  assignedWorker     Worker?             @relation(fields: [assignedWorkerId], references: [id])
+  events             JobEvent[]
+  assignmentAttempts AssignmentAttempt[]
+  bids               Bid[]
+  creditLedger       CreditLedger[]
+  strikes            Strike[]
+  ratings            Rating[]
+  chatMessages       ChatMessage[]
+  storedFiles        StoredFile[]
+  checkIns           JobCheckIn[]
+  disputes           Dispute[]
+
+  @@index([status, scheduledStart], map: "jobs_status_sched_idx")
+  @@map("jobs")
+}
+
+/// Append-only: audit log, dispute evidence and analytics source in one.
+/// Never UPDATE, never DELETE (§5).
+model JobEvent {
+  id         BigInt   @id @default(autoincrement())
+  jobId      String   @map("job_id") @db.Uuid
+  fromStatus String?  @map("from_status")
+  toStatus   String   @map("to_status")
+  actorType  String   @map("actor_type") // CUSTOMER|PROVIDER|OPS|SYSTEM
+  actorId    String?  @map("actor_id") @db.Uuid
+  reasonCode String?  @map("reason_code")
+  meta       Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job Job @relation(fields: [jobId], references: [id])
+
+  @@index([jobId, createdAt])
+  @@map("job_events")
+}
+
+// ─── assignment cascade ──────────────────────────────────────
+
+model AssignmentAttempt {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId       String    @map("job_id") @db.Uuid
+  businessId  String    @map("business_id") @db.Uuid
+  position    Int
+  score       Decimal   @db.Decimal(6, 4)
+  status      String    @default("QUEUED") // QUEUED|OFFERED|ACCEPTED|DECLINED|EXPIRED|VOID
+  offeredAt   DateTime? @map("offered_at") @db.Timestamptz(6)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz(6)
+
+  job      Job              @relation(fields: [jobId], references: [id])
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+
+  @@unique([jobId, position])
+  @@index([businessId, status])
+  @@map("assignment_attempts")
+}
+
+/// Ranking weights live in a table so ops can tune §9.1 without a deploy.
+model RankingWeight {
+  key       String   @id
+  value     Decimal  @db.Decimal(6, 4)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ranking_weights")
+}
+
+model Blocklist {
+  customerId String   @map("customer_id") @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+
+  @@id([customerId, businessId])
+  @@map("blocklist")
+}
+
+// ─── bids ────────────────────────────────────────────────────
+
+model Bid {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId       String   @map("job_id") @db.Uuid
+  businessId  String   @map("business_id") @db.Uuid
+  amountPaisa BigInt   @map("amount_paisa")
+  etaNote     String?  @map("eta_note")
+  status      String   @default("ACTIVE") // ACTIVE|WON|LOST|WITHDRAWN
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job      Job              @relation(fields: [jobId], references: [id])
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+
+  @@unique([jobId, businessId]) // one bid per business per job
+  @@map("bids")
+}
+
+// ─── credits ─────────────────────────────────────────────────
+
+model CreditAccount {
+  businessId  String   @id @map("business_id") @db.Uuid
+  billingMode String   @default("PREPAID") @map("billing_mode") // PREPAID|POSTPAID
+  balance     Int      @default(0)
+  creditLimit Int      @default(0) @map("credit_limit") // postpaid: how far below zero allowed
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+
+  @@map("credit_accounts")
+}
+
+/// Append-only. A BEFORE UPDATE OR DELETE trigger raises — see the migration (§8 invariant 1).
+/// The ONLY write path is CreditsService.apply().
+model CreditLedger {
+  id             BigInt   @id @default(autoincrement())
+  businessId     String   @map("business_id") @db.Uuid
+  delta          Int // + grant/topup/refund, − charge/penalty
+  balanceAfter   Int      @map("balance_after")
+  reason         String
+  jobId          String?  @map("job_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  note           String?
+  /// The whole safety mechanism — see the key conventions in §8.
+  idempotencyKey String   @unique @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business  ProviderBusiness @relation(fields: [businessId], references: [id])
+  job       Job?             @relation(fields: [jobId], references: [id])
+  actorUser User?            @relation(fields: [actorUserId], references: [id])
+
+  @@index([businessId, createdAt(sort: Desc)])
+  @@map("credit_ledger")
+}
+
+model TopupRequest {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId  String    @map("business_id") @db.Uuid
+  amountNpr   Int       @map("amount_npr")
+  credits     Int
+  method      String // BANK | ESEWA_MANUAL
+  reference   String
+  slipFileId  String?   @map("slip_file_id") @db.Uuid
+  status      String    @default("PENDING") // PENDING|APPROVED|REJECTED
+  reviewedBy  String?   @map("reviewed_by") @db.Uuid
+  reviewNote  String?   @map("review_note")
+  reviewedAt  DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+  slip     StoredFile?      @relation(fields: [slipFileId], references: [id])
+
+  @@unique([method, reference]) // the same deposit slip can never be claimed twice (§8.2)
+  @@map("topup_requests")
+}
+
+// ─── strikes ─────────────────────────────────────────────────
+
+model Strike {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  subjectType String   @map("subject_type") // CUSTOMER | BUSINESS
+  subjectId   String   @map("subject_id") @db.Uuid
+  weight      Int      @default(1)
+  reasonCode  String   @map("reason_code")
+  jobId       String?  @map("job_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job Job? @relation(fields: [jobId], references: [id])
+
+  @@index([subjectType, subjectId, createdAt(sort: Desc)], map: "strikes_lookup")
+  @@map("strikes")
+}
+
+// ─── ratings & quality ───────────────────────────────────────
+
+model Rating {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId       String    @map("job_id") @db.Uuid
+  direction   String // C2P | P2C
+  stars       Int
+  onTime      Boolean?  @map("on_time")
+  asDescribed Boolean?  @map("as_described")
+  wouldRebook Boolean?  @map("would_rebook")
+  reasonCode  String?   @map("reason_code") // required when stars <= 3
+  comment     String?
+  /// Blind until both sides submit or +7d (§13).
+  visibleAt   DateTime? @map("visible_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job Job @relation(fields: [jobId], references: [id])
+
+  @@unique([jobId, direction])
+  @@map("ratings")
+}
+
+/// Internal only. `composite` must never appear in an API response (§13).
+model ProviderQualityScore {
+  businessId     String   @id @map("business_id") @db.Uuid
+  composite      Decimal  @db.Decimal(6, 4)
+  rebookRate     Decimal? @map("rebook_rate") @db.Decimal(6, 4)
+  acceptanceRate Decimal? @map("acceptance_rate") @db.Decimal(6, 4)
+  computedAt     DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
+
+  business ProviderBusiness @relation(fields: [businessId], references: [id])
+
+  @@map("provider_quality_scores")
+}
+
+model Dispute {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId       String    @map("job_id") @db.Uuid
+  raisedBy    String    @map("raised_by") @db.Uuid
+  reasonCode  String    @map("reason_code")
+  description String
+  status      String    @default("OPEN") // OPEN|IN_REVIEW|RESOLVED
+  outcome     String?
+  resolvedBy  String?   @map("resolved_by") @db.Uuid
+  resolvedAt  DateTime? @map("resolved_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job Job @relation(fields: [jobId], references: [id])
+
+  @@index([status, createdAt])
+  @@map("disputes")
+}
+
+// ─── check-in / offline queue (§18) ──────────────────────────
+
+/// `clientId` is generated offline and doubles as the server idempotency key.
+/// Disputes use `serverReceivedAt`; the UI shows `occurredAt`. Never trust a client clock.
+model JobCheckIn {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId            String   @map("job_id") @db.Uuid
+  clientId         String   @unique @map("client_id") @db.Uuid
+  type             String // CHECK_IN | CHECK_OUT
+  occurredAt       DateTime @map("occurred_at") @db.Timestamptz(6)
+  serverReceivedAt DateTime @default(now()) @map("server_received_at") @db.Timestamptz(6)
+  /// PostGIS. Excluded from the generated client (§6.1).
+  point            Unsupported("geography(Point, 4326)")?
+
+  job Job @relation(fields: [jobId], references: [id])
+
+  @@index([jobId, type])
+  @@map("job_check_ins")
+}
+
+// ─── chat ────────────────────────────────────────────────────
+
+model ChatMessage {
+  id           BigInt   @id @default(autoincrement())
+  jobId        String   @map("job_id") @db.Uuid
+  senderUserId String   @map("sender_user_id") @db.Uuid
+  /// Ops-only evidence. NEVER serialised to a client (§14.4).
+  bodyRaw      String   @map("body_raw")
+  bodyDisplay  String   @map("body_display")
+  flags        String[] @default([]) // CONTACT_SHARE_SUSPECTED
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job    Job  @relation(fields: [jobId], references: [id])
+  sender User @relation(fields: [senderUserId], references: [id])
+
+  @@index([jobId, createdAt])
+  @@map("chat_messages")
+}
+
+// ─── files ───────────────────────────────────────────────────
+
+model StoredFile {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind        String // ID_DOC | WORKER_PHOTO | JOB_BEFORE | JOB_AFTER | TOPUP_SLIP
+  /// Relative to STORAGE_ROOT. Never client-visible, never logged (§14.2).
+  relPath     String   @map("rel_path")
+  mime        String
+  bytes       Int
+  sha256      String
+  encrypted   Boolean  @default(false)
+  ownerUserId String?  @map("owner_user_id") @db.Uuid
+  jobId       String?  @map("job_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner            User?             @relation(fields: [ownerUserId], references: [id])
+  job              Job?              @relation(fields: [jobId], references: [id])
+  accessLog        FileAccessLog[]
+  customerProfiles CustomerProfile[]
+  workers          Worker[]
+  topupRequests    TopupRequest[]
+
+  @@index([kind, createdAt])
+  @@map("stored_files")
+}
+
+/// Mandatory for ID_DOC reads (§14.2).
+model FileAccessLog {
+  id        BigInt   @id @default(autoincrement())
+  fileId    String   @map("file_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  ip        String?  @db.Inet
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  file StoredFile @relation(fields: [fileId], references: [id])
+  user User       @relation(fields: [userId], references: [id])
+
+  @@index([fileId, createdAt])
+  @@map("file_access_log")
+}
+
+// ─── notifications (§19) ─────────────────────────────────────
+
+/// DB-managed so ops can edit copy without a deploy. Keep bodies under 160 GSM-7 chars.
+model SmsTemplate {
+  key       String   @id
+  body      String
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("sms_templates")
+}
+
+model SmsOutbox {
+  id          BigInt    @id @default(autoincrement())
+  toE164      String    @map("to_e164")
+  templateKey String    @map("template_key")
+  vars        Json      @default("{}")
+  body        String
+  status      String    @default("PENDING") // PENDING|SENT|FAILED
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  sentAt      DateTime? @map("sent_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@index([toE164, createdAt])
+  @@map("sms_outbox")
+}

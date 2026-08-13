@@ -1,0 +1,43 @@
+# Local development: Postgres and Caddy in containers, app processes on the host
+# (`pnpm dev`) so hot reload stays instant. Caddy is what makes the shared
+# `.localhost` cookie domain work — see Caddyfile.local and §15.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    ports: ["5433:5432"] # 5433 to avoid clashing with a host Postgres
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: househelp
+    volumes:
+      - pgdata_local:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      retries: 10
+
+  # Shadow database for `prisma migrate dev` and the drift gate. Empty, disposable.
+  db_shadow:
+    image: postgis/postgis:16-3.4
+    ports: ["5434:5432"]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: househelp_shadow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      retries: 10
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy_data_local:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  pgdata_local: {}
+  caddy_data_local: {}

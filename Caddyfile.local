@@ -1,0 +1,17 @@
+# Local development. Never develop against bare localhost ports: cookie domains do
+# not work across localhost:3000 and localhost:3001, and retrofitting after everyone
+# has hand-rolled workarounds is miserable (§15).
+#
+# `tls internal` issues a cert from Caddy's own CA. Trust it once:
+#   docker compose -f docker-compose.local.yml cp caddy:/data/caddy/pki/authorities/local/root.crt /tmp/caddy-root.crt
+#   sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/caddy-root.crt
+
+app.localhost {
+	tls internal
+	reverse_proxy host.docker.internal:3000
+}
+
+api.localhost {
+	tls internal
+	reverse_proxy host.docker.internal:3001
+}
