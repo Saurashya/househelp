@@ -33,6 +33,9 @@ model User {
   storedFiles     StoredFile[]
   fileAccessLogs  FileAccessLog[]
   creditLedger    CreditLedger[]
+  savedAddresses  SavedAddress[]
+  subscriptions   Subscription[]
+  sosAlerts       SosAlert[]
 
   @@map("users")
 }
@@ -140,6 +143,7 @@ model Service {
 
   priceRules       PriceRule[]
   businessServices BusinessService[]
+  subscriptions    Subscription[]
   jobs             Job[]
 
   @@index([category, active])
@@ -213,6 +217,7 @@ model Job {
   storedFiles        StoredFile[]
   checkIns           JobCheckIn[]
   disputes           Dispute[]
+  sosAlerts          SosAlert[]
 
   @@index([status, scheduledStart], map: "jobs_status_sched_idx")
   /// GiST — proximity ranking (§9.1). The index lives in the migration; declared
@@ -391,7 +396,8 @@ model Rating {
   visibleAt   DateTime? @map("visible_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  job Job @relation(fields: [jobId], references: [id])
+  job   Job          @relation(fields: [jobId], references: [id])
+  reply ReviewReply?
 
   @@unique([jobId, direction])
   @@map("ratings")
@@ -535,4 +541,84 @@ model SmsOutbox {
   @@index([status, createdAt])
   @@index([toE164, createdAt])
   @@map("sms_outbox")
+}
+
+// ─── PRD-only surfaces (not in TRD §6) ───────────────────────
+
+/// PRD §13. A saved pin removes the single slowest step in rebooking.
+model SavedAddress {
+  id     String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  label  String
+  /// PostGIS. Excluded from the generated client (§6.1).
+  point  Unsupported("geography(Point, 4326)")
+  landmark String
+  ward     String
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, label])
+  @@index([point], map: "saved_addresses_geo_idx", type: Gist)
+  @@map("saved_addresses")
+}
+
+/// PRD §9 layer 2. `lockedPricePaisa` is the point of the feature: an occurrence is
+/// never re-quoted at surge, so the customer has no reason to renegotiate off-platform.
+model Subscription {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId           String    @map("customer_id") @db.Uuid
+  serviceId            String    @map("service_id") @db.Uuid
+  cadence              String // WEEKLY | BIWEEKLY
+  /// Kathmandu-local weekday (0=Sunday) and HH:mm — the slot is wall-clock, not UTC.
+  weekday              Int
+  startAtLocal         String    @map("start_at_local")
+  lockedPricePaisa     BigInt    @map("locked_price_paisa")
+  /// PostGIS. Excluded from the generated client (§6.1).
+  addressPoint         Unsupported("geography(Point, 4326)") @map("address_point")
+  landmark             String
+  ward                 String
+  requiresFemaleWorker Boolean   @default(false) @map("requires_female_worker")
+  active               Boolean   @default(true)
+  nextRunAt            DateTime? @map("next_run_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer User    @relation(fields: [customerId], references: [id])
+  service  Service @relation(fields: [serviceId], references: [id])
+
+  @@index([active, nextRunAt])
+  @@index([addressPoint], map: "subscriptions_geo_idx", type: Gist)
+  @@map("subscriptions")
+}
+
+/// PRD §10.2. Ships only alongside a staffed ops hotline — an unwatched SOS button
+/// is worse than none.
+model SosAlert {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  raisedByUserId String    @map("raised_by_user_id") @db.Uuid
+  jobId          String?   @map("job_id") @db.Uuid
+  note           String?
+  /// PostGIS. Excluded from the generated client (§6.1).
+  point          Unsupported("geography(Point, 4326)")?
+  status         String    @default("OPEN") // OPEN|ACKNOWLEDGED|CLOSED
+  handledBy      String?   @map("handled_by") @db.Uuid
+  handledAt      DateTime? @map("handled_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  raisedBy User @relation(fields: [raisedByUserId], references: [id])
+  job      Job? @relation(fields: [jobId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([point], map: "sos_alerts_geo_idx", type: Gist)
+  @@map("sos_alerts")
+}
+
+/// PRD §12. One public reply per review, by the business that was rated.
+model ReviewReply {
+  ratingId  String   @id @map("rating_id") @db.Uuid
+  body      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rating Rating @relation(fields: [ratingId], references: [id])
+
+  @@map("review_replies")
 }

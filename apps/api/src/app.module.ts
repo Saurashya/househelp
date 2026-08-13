@@ -10,6 +10,8 @@ import { AuthModule } from './auth/auth.module';
 import { CatalogueModule } from './catalogue/catalogue.module';
 import { CreditsModule } from './credits/credits.module';
 import { JobsModule } from './jobs/jobs.module';
+import { ChatModule } from './chat/chat.module';
+import { CustomerModule } from './customer/customer.module';
 import { AssignmentModule } from './assignment/assignment.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
@@ -42,6 +44,8 @@ import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
     CreditsModule,
     JobsModule,
     AssignmentModule,
+    ChatModule,
+    CustomerModule,
     HealthModule,
   ],
   providers: [

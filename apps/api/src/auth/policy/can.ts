@@ -9,7 +9,11 @@ export type PolicyAction =
   | 'auth:self'
   | 'file:read'
   | 'job:read'
+  | 'job:chat'
+  | 'job:rate'
+  | 'job:dispute'
   | 'offer:accept'
+  | 'business:manage'
   | 'admin:any';
 
 export interface PolicyContext {
@@ -47,8 +51,33 @@ export function can(user: AuthUser, action: PolicyAction, ctx: PolicyContext): b
         (!!user.businessId && ctx.ownerBusinessId === user.businessId)
       );
 
+    // Chat, rating and disputes are all "am I one of the two parties to this job".
+    // Ops is deliberately excluded from chat: they read the raw bodies through the
+    // dispute workspace, where the access is logged (§14.4).
+    case 'job:chat':
+      return (
+        ctx.ownerUserId === user.userId ||
+        (!!user.businessId && ctx.ownerBusinessId === user.businessId)
+      );
+
+    case 'job:rate':
+    case 'job:dispute':
+      return (
+        isOps(user) ||
+        ctx.ownerUserId === user.userId ||
+        (!!user.businessId && ctx.ownerBusinessId === user.businessId)
+      );
+
     case 'offer:accept':
       return user.role === 'PROVIDER_ADMIN' && !!user.businessId;
+
+    case 'business:manage':
+      return (
+        isOps(user) ||
+        (user.role === 'PROVIDER_ADMIN' &&
+          !!user.businessId &&
+          ctx.ownerBusinessId === user.businessId)
+      );
 
     default:
       return false;

@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { TransactionHost } from '@househelp/db';
 import { assertTransition, DomainError } from '@househelp/core';
 import type { JobLane, JobStatus, PriceSnapshot } from '@househelp/contracts';
+import { JobEventsService } from './job-events.service';
 
 export interface LockedJob {
   id: string;
@@ -68,7 +69,10 @@ const toLockedJob = (r: JobRow): LockedJob => ({
  */
 @Injectable()
 export class JobStateService {
-  constructor(private readonly txHost: TransactionHost) {}
+  constructor(
+    private readonly txHost: TransactionHost,
+    private readonly events: JobEventsService,
+  ) {}
 
   /**
    * SELECT ... FOR UPDATE. Every writer of a job — accept, cancel, cascade — takes
@@ -128,6 +132,11 @@ export class JobStateService {
         meta: (ctx.meta ?? {}) as object,
       },
     });
+
+    // Fan out to any open SSE stream. Deliberately after the writes and never
+    // awaited into the transaction: a subscriber must not be able to hold a job
+    // row lock open, and a dropped frame is a refresh, not a lost transition.
+    this.events.publish({ jobId, status: to, at: new Date() });
   }
 
   /** ASSIGNING → ASSIGNMENT_FAILED, terminal. Reached from the cascade only (§9.2). */

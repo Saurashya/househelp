@@ -66,8 +66,15 @@ export class PolicyGuard implements CanActivate {
     }>();
     if (!req.user) throw new ForbiddenException();
 
-    const ownershipDecidedLater = action === 'file:read' || action === 'job:read';
-    if (ownershipDecidedLater) return true;
+    const OWNERSHIP_DECIDED_LATER: PolicyAction[] = [
+      'file:read',
+      'job:read',
+      'job:chat',
+      'job:rate',
+      'job:dispute',
+      'business:manage',
+    ];
+    if (OWNERSHIP_DECIDED_LATER.includes(action)) return true;
 
     if (!can(req.user, action, { params: req.params })) throw new ForbiddenException();
     return true;
