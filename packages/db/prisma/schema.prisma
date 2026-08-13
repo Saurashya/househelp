@@ -102,6 +102,7 @@ model ProviderBusiness {
   qualityScore       ProviderQualityScore?
   topupRequests      TopupRequest[]
 
+  @@index([basePoint], map: "provider_businesses_geo_idx", type: Gist)
   @@map("provider_businesses")
 }
 
@@ -214,6 +215,9 @@ model Job {
   disputes           Dispute[]
 
   @@index([status, scheduledStart], map: "jobs_status_sched_idx")
+  /// GiST — proximity ranking (§9.1). The index lives in the migration; declared
+  /// here only so `migrate diff` does not try to drop it.
+  @@index([addressPoint], map: "jobs_geo_idx", type: Gist)
   @@map("jobs")
 }
 
@@ -441,6 +445,7 @@ model JobCheckIn {
   job Job @relation(fields: [jobId], references: [id])
 
   @@index([jobId, type])
+  @@index([point], map: "job_check_ins_geo_idx", type: Gist)
   @@map("job_check_ins")
 }
 

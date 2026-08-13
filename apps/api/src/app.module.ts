@@ -1,19 +1,38 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from '@househelp/db';
 import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
+import { AuthModule } from './auth/auth.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
 
 /**
- * Sprint 1 skeleton. The §4 module graph (Auth, Users, Providers, Catalogue, Jobs,
- * Assignment, Bidding, Credits, Ratings, Quality, Files, Notifications, Admin) lands
- * sprint by sprint — nothing is scaffolded here before it has behaviour.
+ * The §4 module graph lands sprint by sprint; nothing is scaffolded before it has
+ * behaviour.
+ *
+ * Guards are global and fail closed — a route is authenticated unless it carries
+ * @Public(). The TRD shows per-route @UseGuards; global registration is the same
+ * policy with one fewer way to forget it.
  */
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv, cache: true }),
+    // Per-IP ceiling, applied only where it belongs — on OTP request (§14.5).
+    // Registering ThrottlerGuard globally would cap every endpoint at 10/hour.
+    // In-memory storage is fine while single-instance.
+    ThrottlerModule.forRoot([{ name: 'otp', ttl: 3_600_000, limit: 10 }]),
     PrismaModule,
+    NotificationsModule,
+    AuthModule,
     HealthModule,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: PolicyGuard },
   ],
 })
 export class AppModule {}
