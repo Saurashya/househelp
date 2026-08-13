@@ -6,6 +6,7 @@ import { PrismaModule } from '@househelp/db';
 import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
+import { CatalogueModule } from './catalogue/catalogue.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
 
@@ -27,6 +28,7 @@ import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
     PrismaModule,
     NotificationsModule,
     AuthModule,
+    CatalogueModule,
     HealthModule,
   ],
   providers: [
