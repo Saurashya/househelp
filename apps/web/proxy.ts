@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from 'next/server';
  * Next 16 renamed `middleware.ts` to `proxy.ts`; the runtime is nodejs and cannot
  * be configured.
  */
-const PUBLIC_PATHS = ['/login'];
+const PUBLIC_PATHS = ['/login', '/api'];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

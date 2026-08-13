@@ -24,7 +24,12 @@ import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
  */
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv, cache: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env', '../../.env'],
+      validate: validateEnv,
+      cache: true,
+    }),
     // Per-IP ceiling, applied only where it belongs — on OTP request (§14.5).
     // Registering ThrottlerGuard globally would cap every endpoint at 10/hour.
     // In-memory storage is fine while single-instance.

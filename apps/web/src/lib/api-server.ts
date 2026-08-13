@@ -1,6 +1,8 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
+const API_INTERNAL_URL = process.env.API_INTERNAL_URL ?? 'http://localhost:3001';
+
 /**
  * Next renders and proxies. It holds no business rules — the moment a booking rule
  * lives in a React Server Component, you have two backends (§2).
@@ -20,7 +22,7 @@ export class ApiError extends Error {
 
 export async function apiServer<T>(path: string, init?: RequestInit): Promise<T> {
   const jar = await cookies();
-  const res = await fetch(`${process.env.API_INTERNAL_URL}${path}`, {
+  const res = await fetch(`${API_INTERNAL_URL}${path}`, {
     ...init,
     headers: { ...init?.headers, cookie: jar.toString() },
     cache: 'no-store',

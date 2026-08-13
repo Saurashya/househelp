@@ -11,7 +11,12 @@ import { HandlersModule } from './handlers/handlers.module';
  */
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv, cache: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env', '../../.env'],
+      validate: validateEnv,
+      cache: true,
+    }),
     PrismaModule,
     QueueModule,
     HandlersModule,

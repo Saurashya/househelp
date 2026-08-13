@@ -35,9 +35,7 @@ const INITIAL_ADDRESS: AddressValues = {
 };
 
 function endpoint(path: string): string {
-  const origin = process.env.NEXT_PUBLIC_API_URL;
-  if (!origin) throw new Error('NEXT_PUBLIC_API_URL is not configured');
-  return `${origin}${path}`;
+  return `/api${path}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

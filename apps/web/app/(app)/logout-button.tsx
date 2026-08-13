@@ -9,16 +9,10 @@ export function LogoutButton() {
   const [error, setError] = useState<string | null>(null);
 
   async function logout() {
-    const origin = process.env.NEXT_PUBLIC_API_URL;
-    if (!origin) {
-      setError('Logout is unavailable because the API URL is not configured.');
-      return;
-    }
-
     setPending(true);
     setError(null);
     try {
-      const response = await fetch(`${origin}/auth/logout`, {
+      const response = await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
       });
