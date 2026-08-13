@@ -14,6 +14,9 @@ import { ChatModule } from './chat/chat.module';
 import { CustomerModule } from './customer/customer.module';
 import { AssignmentModule } from './assignment/assignment.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ProvidersModule } from './providers/providers.module';
+import { BiddingModule } from './bidding/bidding.module';
+import { RatingsModule } from './ratings/ratings.module';
 import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
 
 /**
@@ -44,6 +47,9 @@ import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
     CreditsModule,
     JobsModule,
     AssignmentModule,
+    ProvidersModule,
+    BiddingModule,
+    RatingsModule,
     ChatModule,
     CustomerModule,
     HealthModule,

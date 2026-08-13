@@ -13,6 +13,7 @@ import {
   isUniqueViolation,
   TransactionHost,
 } from '@househelp/db';
+import type { Prisma } from '@househelp/db';
 import type {
   AssignedWorkerCard,
   AssignWorker,
@@ -225,18 +226,19 @@ export class ProvidersService {
     const workerId = await this.txHost.run(async () => {
       const business = await this.ownedBusiness(user, true);
       await this.assertWorkerPhoto(user.userId, dto.photoFileId);
+      const data: Prisma.WorkerUncheckedCreateInput = {
+        businessId: business.id,
+        firstName: dto.firstName,
+        lastInitial: dto.lastInitial,
+        gender: dto.gender ?? null,
+        photoFileId: dto.photoFileId ?? null,
+        idNumberEnc: dto.idNumber
+          ? Uint8Array.from(encryptBuffer(Buffer.from(dto.idNumber, 'utf8'), this.idEncryptionKey))
+          : null,
+        active: dto.active,
+      };
       const worker = await this.txHost.db.worker.create({
-        data: {
-          businessId: business.id,
-          firstName: dto.firstName,
-          lastInitial: dto.lastInitial,
-          gender: dto.gender ?? null,
-          photoFileId: dto.photoFileId ?? null,
-          idNumberEnc: dto.idNumber
-            ? encryptBuffer(Buffer.from(dto.idNumber, 'utf8'), this.idEncryptionKey)
-            : null,
-          active: dto.active,
-        },
+        data,
         select: { id: true },
       });
       return worker.id;
@@ -253,23 +255,23 @@ export class ProvidersService {
       const business = await this.ownedBusiness(user, true);
       await this.workerRow(business.id, workerId);
       await this.assertWorkerPhoto(user.userId, dto.photoFileId);
+      const data: Prisma.WorkerUncheckedUpdateInput = {
+        ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
+        ...(dto.lastInitial !== undefined ? { lastInitial: dto.lastInitial } : {}),
+        ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
+        ...(dto.photoFileId !== undefined ? { photoFileId: dto.photoFileId } : {}),
+        ...(dto.idNumber !== undefined
+          ? {
+              idNumberEnc: Uint8Array.from(
+                encryptBuffer(Buffer.from(dto.idNumber, 'utf8'), this.idEncryptionKey),
+              ),
+            }
+          : {}),
+        ...(dto.active !== undefined ? { active: dto.active } : {}),
+      };
       await this.txHost.db.worker.update({
         where: { id: workerId },
-        data: {
-          ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
-          ...(dto.lastInitial !== undefined ? { lastInitial: dto.lastInitial } : {}),
-          ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
-          ...(dto.photoFileId !== undefined ? { photoFileId: dto.photoFileId } : {}),
-          ...(dto.idNumber !== undefined
-            ? {
-                idNumberEnc: encryptBuffer(
-                  Buffer.from(dto.idNumber, 'utf8'),
-                  this.idEncryptionKey,
-                ),
-              }
-            : {}),
-          ...(dto.active !== undefined ? { active: dto.active } : {}),
-        },
+        data,
       });
     });
     return this.getWorker(user, workerId);

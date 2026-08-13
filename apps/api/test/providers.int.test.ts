@@ -270,9 +270,11 @@ describe('worker roster privacy (PRD §10.4)', () => {
       ['active', 'firstName', 'gender', 'id', 'idOnFile', 'lastInitial', 'photoUrl'].sort(),
     );
 
-    const [stored] = await prisma.$queryRaw<{ id_number_enc: Buffer }[]>`
+    const [stored] = await prisma.$queryRaw<{ id_number_enc: Uint8Array }[]>`
       select id_number_enc from workers where id = ${view.id}::uuid`;
-    expect(stored?.id_number_enc).toBeInstanceOf(Buffer);
-    expect(stored?.id_number_enc.toString('utf8')).not.toContain('SECRET-CITIZENSHIP-1234');
+    expect(stored?.id_number_enc).toBeInstanceOf(Uint8Array);
+    expect(Buffer.from(stored?.id_number_enc ?? []).toString('utf8')).not.toContain(
+      'SECRET-CITIZENSHIP-1234',
+    );
   });
 });
