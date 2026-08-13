@@ -7,6 +7,9 @@ WORKDIR /repo
 FROM base AS build
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* turbo.json tsconfig.base.json ./
 COPY packages ./packages
+# The worker is a second Nest context over the API's providers (§2), so it builds
+# from apps/api too — not just its own source.
+COPY apps/api ./apps/api
 COPY apps/worker ./apps/worker
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @househelp/db exec prisma generate

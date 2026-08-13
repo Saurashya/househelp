@@ -8,7 +8,7 @@
     "target": "ES2023",
     "outDir": "./dist",
     "baseUrl": "./",
-    "declaration": false,
+    "declaration": true,
     "declarationMap": false,
     "strictPropertyInitialization": false,
     "noUncheckedIndexedAccess": false

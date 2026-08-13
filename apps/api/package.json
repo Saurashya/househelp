@@ -2,6 +2,8 @@
   "name": "@househelp/api",
   "version": "1.0.0",
   "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "scripts": {
     "build": "nest build",
     "start": "node dist/main",

@@ -3,10 +3,14 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from '@househelp/db';
+import { QueueModule } from '@househelp/adapters';
 import { validateEnv } from './config/env';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
 import { CatalogueModule } from './catalogue/catalogue.module';
+import { CreditsModule } from './credits/credits.module';
+import { JobsModule } from './jobs/jobs.module';
+import { AssignmentModule } from './assignment/assignment.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
 
@@ -26,9 +30,13 @@ import { JwtAuthGuard, PolicyGuard, RolesGuard } from './auth/guards';
     // In-memory storage is fine while single-instance.
     ThrottlerModule.forRoot([{ name: 'otp', ttl: 3_600_000, limit: 10 }]),
     PrismaModule,
+    QueueModule,
     NotificationsModule,
     AuthModule,
     CatalogueModule,
+    CreditsModule,
+    JobsModule,
+    AssignmentModule,
     HealthModule,
   ],
   providers: [

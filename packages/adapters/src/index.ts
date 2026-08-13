@@ -8,3 +8,6 @@ export {
   type SentSms,
   type SparrowConfig,
 } from './notifier';
+export { QUEUE, ALL_QUEUES, type QueueName } from './queue/jobs';
+export { QueueService } from './queue/queue.service';
+export { QueueModule } from './queue/queue.module';
